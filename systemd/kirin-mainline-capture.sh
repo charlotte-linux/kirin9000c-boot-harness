@@ -119,19 +119,28 @@ if [[ -r /sys/devices/platform/charlotte-ip-regulators/self_test ]]; then
     sync
 fi
 
-# Staged post-sync DPU v700 hardware MMIO probe (flush+sync before & after each stage!)
+# Post-sync DPU v700 60Hz VSYNC test & LT9611UX HDMI bridge I2C probe (i2c-4 0x2b)
 if [[ -w /sys/devices/platform/e8800000.dpu/probe_stage ]]; then
-    for stage in dsi0 glb0 dmc0 dm0 irq; do
-        echo "--- DPU probe_stage: ${stage} (starting) ---" >> "$LOG"
-        sync
-        echo "$stage" > /sys/devices/platform/e8800000.dpu/probe_stage 2>> "$LOG" || true
-        {
-            echo "--- DPU probe_stage: ${stage} (done) ---"
-            cat /sys/devices/platform/e8800000.dpu/hw_state 2>&1 || true
-            dmesg | grep -i "charlotte-dpu\|hisi-dpu" | tail -n 10
-        } >> "$LOG" 2>&1
-        sync
-    done
+    {
+        echo "--- DPU VSYNC 100ms live test ---"
+        echo irq > /sys/devices/platform/e8800000.dpu/probe_stage 2>&1 || true
+        cat /sys/devices/platform/e8800000.dpu/hw_state 2>&1 || true
+        echo "--- /dev/fb* & drm dmesg ---"
+        ls -la /dev/fb* 2>&1 || true
+        dmesg | grep -iE "charlotte-dpu|hisi-dpu|fb0|drm" | tail -n 20
+    } >> "$LOG" 2>&1
+    sync
+fi
+
+if [[ -e /dev/i2c-4 ]] && command -v i2cset >/dev/null 2>&1; then
+    {
+        echo "--- LT9611UX HDMI bridge @ i2c-4 0x2b probe ---"
+        i2cset -y 4 0x2b 0xff 0x81 2>&1 && \
+            echo "chip_id: $(i2cget -y 4 0x2b 0x00 2>&1) $(i2cget -y 4 0x2b 0x01 2>&1)"
+        i2cset -y 4 0x2b 0xff 0xb0 2>&1 && \
+            echo "fw_ver:  $(i2cget -y 4 0x2b 0x00 2>&1) $(i2cget -y 4 0x2b 0x01 2>&1) hpd_0x23=$(i2cget -y 4 0x2b 0x23 2>&1)"
+    } >> "$LOG" 2>&1
+    sync
 fi
 
 # Extend deadman & soft_reboot beacon while waiting briefly for optional /run/kirin-keep
