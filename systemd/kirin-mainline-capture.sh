@@ -11,9 +11,18 @@ mkdir -p "$LOG_DIR"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 LOG="${LOG_DIR}/boot-${STAMP}-$(uname -r).log"
 
+GRAPHICAL_MODE=0
+if grep -q "systemd.unit=graphical.target" /proc/cmdline 2>/dev/null; then
+    GRAPHICAL_MODE=1
+fi
+
 # Extend soft_reboot beacon immediately upon reaching userspace capture
 if [[ -w /sys/kernel/charlotte_deadman/soft_reboot ]]; then
-    echo 150 > /sys/kernel/charlotte_deadman/soft_reboot || true
+    if [[ "$GRAPHICAL_MODE" == "1" ]]; then
+        echo 240 > /sys/kernel/charlotte_deadman/soft_reboot || true
+    else
+        echo 150 > /sys/kernel/charlotte_deadman/soft_reboot || true
+    fi
 fi
 
 {
@@ -125,7 +134,7 @@ if [[ -r /sys/devices/platform/charlotte-ip-regulators/self_test ]]; then
 fi
 
 # Post-sync DPU v700 60Hz VSYNC test & LT9611UX HDMI bridge I2C probe (i2c-4 0x2b)
-if [[ -w /sys/devices/platform/e8800000.dpu/probe_stage ]]; then
+if [[ "$GRAPHICAL_MODE" != "1" && -w /sys/devices/platform/e8800000.dpu/probe_stage ]]; then
     {
         echo "--- DPU VSYNC 100ms live test ---"
         echo irq > /sys/devices/platform/e8800000.dpu/probe_stage 2>&1 || true
@@ -167,7 +176,7 @@ os.close(fd)
 } >> "$LOG" 2>&1
 sync
 
-if [[ -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v eglinfo >/dev/null 2>&1; then
+if [[ "$GRAPHICAL_MODE" != "1" && -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v eglinfo >/dev/null 2>&1; then
     {
         echo "--- Maleoon 910 GBM/EGL eglinfo -B ---"
         timeout 10 eglinfo -B 2>&1 || true
@@ -175,7 +184,7 @@ if [[ -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v eglinfo >/dev/null 2>&
     sync
 fi
 
-if [[ -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v python3 >/dev/null 2>&1; then
+if [[ "$GRAPHICAL_MODE" != "1" && -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v python3 >/dev/null 2>&1; then
     {
         echo "--- Maleoon 910 OpenGL ES 3D Hardware Render Smoke Test (GBM+EGL+GLES2) ---"
         timeout 15 python3 -c '
@@ -245,6 +254,16 @@ os.close(fd)
 ' 2>&1 || true
     } >> "$LOG" 2>&1
     sync
+fi
+
+if [[ "$GRAPHICAL_MODE" == "1" ]]; then
+    {
+        echo "--- graphical.target status (plasmalogin) ---"
+        systemctl status display-manager --no-pager 2>&1 || true
+    } >> "$LOG" 2>&1
+    sync
+    echo "kirin-mainline-capture: graphical.target active; saved ${LOG}. Safety soft_reboot armed for 240s (run 'sudo touch /run/kirin-keep' or 'echo 0 | sudo tee /sys/kernel/charlotte_deadman/soft_reboot' to stay up indefinitely)."
+    exit 0
 fi
 
 # Extend deadman & soft_reboot beacon while waiting briefly for optional /run/kirin-keep
