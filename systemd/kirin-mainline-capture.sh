@@ -143,6 +143,31 @@ if [[ -e /dev/i2c-4 ]] && command -v i2cset >/dev/null 2>&1; then
     sync
 fi
 
+# Phase 3: Post-sync Maleoon 910 GPU (hvgr_kmd.ko) live load & ABI test
+if modinfo hvgr_kmd >/dev/null 2>&1; then
+    echo "--- Maleoon 910 GPU (hvgr_kmd) live load (starting) ---" >> "$LOG"
+    sync
+    modprobe hvgr_kmd >> "$LOG" 2>&1 || true
+    sleep 1
+    {
+        echo "--- Maleoon 910 GPU (hvgr_kmd) live load (done) ---"
+        ls -la /dev/hvgr* 2>&1 || true
+        if [[ -e /dev/hvgr0 ]] && command -v python3 >/dev/null 2>&1; then
+            python3 -c '
+import os, fcntl, struct
+fd = os.open("/dev/hvgr0", os.O_RDWR)
+buf = bytearray(40)
+fcntl.ioctl(fd, 0xc0285100, buf, True)
+vals = struct.unpack("<IIII", buf[:16])
+print("HVGR_IOCTL_VERSION ok:", [hex(v) for v in vals], "raw:", buf.hex())
+os.close(fd)
+' 2>&1 || true
+        fi
+        dmesg | grep -iE "hvgr|g3d|fcp|jmcp" | tail -n 40
+    } >> "$LOG" 2>&1
+    sync
+fi
+
 # Extend deadman & soft_reboot beacon while waiting briefly for optional /run/kirin-keep
 if [[ -w /sys/kernel/charlotte_deadman/timeout ]]; then
     echo 180 > /sys/kernel/charlotte_deadman/timeout || true
