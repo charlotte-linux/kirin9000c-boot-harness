@@ -143,28 +143,101 @@ if [[ -e /dev/i2c-4 ]] && command -v i2cset >/dev/null 2>&1; then
     sync
 fi
 
-# Phase 3: Post-sync Maleoon 910 GPU (hvgr_kmd.ko) live load & ABI test
-HVGR_KO="/usr/local/lib/kirin-mainline/hvgr_kmd.ko"
-if [[ -f "$HVGR_KO" ]]; then
-    echo "--- Maleoon 910 GPU (hvgr_kmd) live insmod (starting) ---" >> "$LOG"
-    sync
-    insmod "$HVGR_KO" >> "$LOG" 2>&1 || true
-    sleep 1
-    {
-        echo "--- Maleoon 910 GPU (hvgr_kmd) live insmod (done) ---"
-        ls -la /dev/hvgr* 2>&1 || true
-        if [[ -e /dev/hvgr0 ]] && command -v python3 >/dev/null 2>&1; then
-            python3 -c '
+# Phase 3: Maleoon 910 GPU (hvgr_kmd) + GBM/EGL/OpenGL ES 3D hardware verification
+{
+    echo "--- Maleoon 910 GPU (/dev/hvgr0 & /dev/dri/hvgr0) ---"
+    ls -la /dev/hvgr* /dev/dri/hvgr* 2>&1 || true
+    if [[ -e /dev/hvgr0 ]] && command -v python3 >/dev/null 2>&1; then
+        python3 -c '
 import os, fcntl, struct
 fd = os.open("/dev/hvgr0", os.O_RDWR)
 buf = bytearray(40)
 fcntl.ioctl(fd, 0xc0285100, buf, True)
 vals = struct.unpack("<IIII", buf[:16])
-print("HVGR_IOCTL_VERSION ok:", [hex(v) for v in vals], "raw:", buf.hex())
+print("HVGR_IOCTL_VERSION ok:", [hex(v) for v in vals])
 os.close(fd)
 ' 2>&1 || true
-        fi
-        dmesg | grep -iE "hvgr|g3d|fcp|jmcp" | tail -n 50
+    fi
+    dmesg | grep -iE "hvgr|Maleoon|Fcp load" | tail -n 20
+} >> "$LOG" 2>&1
+sync
+
+if [[ -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v eglinfo >/dev/null 2>&1; then
+    {
+        echo "--- Maleoon 910 GBM/EGL eglinfo -B ---"
+        timeout 10 eglinfo -B 2>&1 || true
+    } >> "$LOG" 2>&1
+    sync
+fi
+
+if [[ -e /dev/hvgr0 && -e /dev/dri/card0 ]] && command -v python3 >/dev/null 2>&1; then
+    {
+        echo "--- Maleoon 910 OpenGL ES 3D Hardware Render Smoke Test (GBM+EGL+GLES2) ---"
+        timeout 15 python3 -c '
+import os, ctypes
+libgbm = ctypes.CDLL("libgbm.so.1")
+libegl = ctypes.CDLL("libEGL.so.1")
+libgles = ctypes.CDLL("libGLESv2.so.2")
+
+libgbm.gbm_create_device.argtypes = [ctypes.c_int]
+libgbm.gbm_create_device.restype = ctypes.c_void_p
+libgbm.gbm_bo_create.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32]
+libgbm.gbm_bo_create.restype = ctypes.c_void_p
+libgbm.gbm_bo_get_fd.argtypes = [ctypes.c_void_p]
+libgbm.gbm_bo_get_fd.restype = ctypes.c_int
+libegl.eglGetDisplay.argtypes = [ctypes.c_void_p]
+libegl.eglGetDisplay.restype = ctypes.c_void_p
+libegl.eglInitialize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+libegl.eglBindAPI.argtypes = [ctypes.c_uint]
+libegl.eglChooseConfig.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_void_p), ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+libegl.eglCreateContext.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+libegl.eglCreateContext.restype = ctypes.c_void_p
+libegl.eglCreatePbufferSurface.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+libegl.eglCreatePbufferSurface.restype = ctypes.c_void_p
+libegl.eglMakeCurrent.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+libegl.eglQueryString.argtypes = [ctypes.c_void_p, ctypes.c_int]
+libegl.eglQueryString.restype = ctypes.c_char_p
+libgles.glGetString.argtypes = [ctypes.c_uint]
+libgles.glGetString.restype = ctypes.c_char_p
+libgles.glClearColor.argtypes = [ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float]
+libgles.glClear.argtypes = [ctypes.c_uint]
+libgles.glFinish.argtypes = []
+libgles.glReadPixels.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+
+fd = os.open("/dev/dri/card0", os.O_RDWR)
+gbm = libgbm.gbm_create_device(fd)
+assert gbm, "gbm_create_device failed"
+# Test GBM BO + dmabuf export (XR24 = 0x34325258, SCANOUT|RENDERING = 5)
+bo = libgbm.gbm_bo_create(gbm, 256, 256, 0x34325258, 5)
+bo_fd = libgbm.gbm_bo_get_fd(bo) if bo else -1
+print(f"GBM BO ok: bo={bo:#x} dmabuf_fd={bo_fd}")
+if bo_fd >= 0: os.close(bo_fd)
+
+dpy = libegl.eglGetDisplay(gbm)
+maj, minv = ctypes.c_int(), ctypes.c_int()
+assert libegl.eglInitialize(dpy, ctypes.byref(maj), ctypes.byref(minv)), "eglInitialize failed"
+print(f"EGL init ok: {maj.value}.{minv.value} vendor={libegl.eglQueryString(dpy, 0x3053).decode()}")
+libegl.eglBindAPI(0x30A0) # EGL_OPENGL_ES_API
+cfg_attrs = (ctypes.c_int * 9)(0x3040, 4, 0x3033, 1, 0x3024, 8, 0x3023, 8, 0x3038)
+cfg = ctypes.c_void_p()
+ncfg = ctypes.c_int()
+assert libegl.eglChooseConfig(dpy, cfg_attrs, ctypes.byref(cfg), 1, ctypes.byref(ncfg)) and ncfg.value > 0
+ctx_attrs = (ctypes.c_int * 3)(0x3098, 2, 0x3038)
+ctx = libegl.eglCreateContext(dpy, cfg, None, ctx_attrs)
+surf_attrs = (ctypes.c_int * 5)(0x3057, 64, 0x3056, 64, 0x3038)
+surf = libegl.eglCreatePbufferSurface(dpy, cfg, surf_attrs)
+assert libegl.eglMakeCurrent(dpy, surf, surf, ctx), "eglMakeCurrent failed"
+print("GL_VENDOR:  ", libgles.glGetString(0x1F00).decode())
+print("GL_RENDERER:", libgles.glGetString(0x1F01).decode())
+print("GL_VERSION: ", libgles.glGetString(0x1F02).decode())
+libgles.glClearColor(0.25, 0.5, 0.75, 1.0)
+libgles.glClear(0x4000)
+libgles.glFinish()
+px = (ctypes.c_ubyte * 4)()
+libgles.glReadPixels(32, 32, 1, 1, 0x1908, 0x1401, px)
+print(f"GPU glReadPixels(32,32) RGBA = ({px[0]}, {px[1]}, {px[2]}, {px[3]}) [expected ~(64,128,191,255)]")
+os.close(fd)
+' 2>&1 || true
     } >> "$LOG" 2>&1
     sync
 fi
