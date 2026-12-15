@@ -144,13 +144,14 @@ if [[ -e /dev/i2c-4 ]] && command -v i2cset >/dev/null 2>&1; then
 fi
 
 # Phase 3: Post-sync Maleoon 910 GPU (hvgr_kmd.ko) live load & ABI test
-if modinfo hvgr_kmd >/dev/null 2>&1; then
-    echo "--- Maleoon 910 GPU (hvgr_kmd) live load (starting) ---" >> "$LOG"
+HVGR_KO="/usr/local/lib/kirin-mainline/hvgr_kmd.ko"
+if [[ -f "$HVGR_KO" ]]; then
+    echo "--- Maleoon 910 GPU (hvgr_kmd) live insmod (starting) ---" >> "$LOG"
     sync
-    modprobe hvgr_kmd >> "$LOG" 2>&1 || true
+    insmod "$HVGR_KO" >> "$LOG" 2>&1 || true
     sleep 1
     {
-        echo "--- Maleoon 910 GPU (hvgr_kmd) live load (done) ---"
+        echo "--- Maleoon 910 GPU (hvgr_kmd) live insmod (done) ---"
         ls -la /dev/hvgr* 2>&1 || true
         if [[ -e /dev/hvgr0 ]] && command -v python3 >/dev/null 2>&1; then
             python3 -c '
@@ -163,7 +164,7 @@ print("HVGR_IOCTL_VERSION ok:", [hex(v) for v in vals], "raw:", buf.hex())
 os.close(fd)
 ' 2>&1 || true
         fi
-        dmesg | grep -iE "hvgr|g3d|fcp|jmcp" | tail -n 40
+        dmesg | grep -iE "hvgr|g3d|fcp|jmcp" | tail -n 50
     } >> "$LOG" 2>&1
     sync
 fi
