@@ -11,6 +11,11 @@ mkdir -p "$LOG_DIR"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 LOG="${LOG_DIR}/boot-${STAMP}-$(uname -r).log"
 
+# Extend soft_reboot beacon immediately upon reaching userspace capture
+if [[ -w /sys/kernel/charlotte_deadman/soft_reboot ]]; then
+    echo 150 > /sys/kernel/charlotte_deadman/soft_reboot || true
+fi
+
 {
     echo "============================================================"
     echo "Kirin 9000C Mainline Boot Capture — ${STAMP} UTC"
