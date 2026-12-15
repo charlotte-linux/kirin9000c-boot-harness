@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# kirin-boot-harness — Headless, serial-free one-shot test boot harness
+# for HUAWEI QingYun W515x-B016 (Kirin 9000C).
+#
+# Decoupled from any specific kernel repo or kernel version.
+# Operates via FAT32 /boot/efi/EFI/kirin-mainline/grubenv + /dev/sdd3/boot/grub/custom.cfg
+# without ever touching stock /dev/sdd3/boot/grub/grub.cfg.
+
+HARNESS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GRUB_ENV="/boot/efi/EFI/kirin-mainline/grubenv"
+GRUB_DEV="${KIRIN_GRUB_DEV:-/dev/sdd3}"
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") <command> [args]
+
+Commands:
+  install <kernel_out_dir>   Install vmlinuz/dtb/modules/initramfs + harness (UNARMED)
+  arm     <kernel_out_dir>   Install + arm a single ONE-SHOT boot into test kernel
+  disarm                     Clear one-shot flag so next boot goes straight to stock OS
+  status                     Show FAT32 grubenv state and installed /boot/kirin-mainline
+  collect                    Summarize /var/log/kirin-mainline/ and pstore/ramoops
+
+Example:
+  sudo $(basename "$0") arm /home/HUAWEI/文档/kernel/linux-kirin9000c-lts/out/6.18
+EOF
+}
+
+require_root() {
+    if [[ $EUID -ne 0 ]]; then
+        echo "[harness] ERROR: This command requires root (use sudo)." >&2
+        exit 1
+    fi
+}
+
+do_install() {
+    local out_dir="${1:?Missing <kernel_out_dir>}"
+    local arm_mode="${2:-0}"
+
+    require_root
+    if [[ ! -d "$out_dir" ]]; then
+        echo "[harness] ERROR: Artifact directory not found: $out_dir" >&2
+        exit 1
+    fi
+
+    local vmlinuz krel dtb mod_src
+    vmlinuz="$(ls -1 "${out_dir}"/vmlinuz-* 2>/dev/null | head -n 1 || true)"
+    if [[ -z "$vmlinuz" || ! -f "$vmlinuz" ]]; then
+        echo "[harness] ERROR: No vmlinuz-* found in ${out_dir}" >&2
+        exit 1
+    fi
+    krel="${vmlinuz##*/vmlinuz-}"
+    dtb="${out_dir}/dtb-${krel}"
+    mod_src="${out_dir}/modules/lib/modules/${krel}"
+
+    if [[ ! -f "$dtb" || ! -d "$mod_src" ]]; then
+        echo "[harness] ERROR: Incomplete artifacts in ${out_dir} (need dtb-${krel} & modules/lib/modules/${krel})" >&2
+        exit 1
+    fi
+
+    echo "[harness] Installing kernel ${krel} -> /boot/kirin-mainline/ & /lib/modules/${krel}"
+    mkdir -p /boot/kirin-mainline
+    cp -f "$vmlinuz" "/boot/kirin-mainline/vmlinuz-${krel}"
+    cp -f "$dtb"     "/boot/kirin-mainline/dtb-${krel}"
+    ln -sf "vmlinuz-${krel}" /boot/kirin-mainline/vmlinuz-test
+    ln -sf "dtb-${krel}"     /boot/kirin-mainline/dtb-test
+
+    rm -rf "/lib/modules/${krel}"
+    cp -a "$mod_src" "/lib/modules/${krel}"
+    depmod -a "$krel"
+
+    echo "[harness] Generating dracut initramfs for ${krel} ..."
+    dracut --force --kver "$krel" \
+        --no-hostonly-cmdline \
+        "/boot/kirin-mainline/initramfs-${krel}.img"
+    ln -sf "initramfs-${krel}.img" /boot/kirin-mainline/initramfs-test.img
+
+    echo "[harness] Installing diagnostic capture service (activates only on *-charlotte-w515x) ..."
+    install -Dm755 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.sh" /usr/local/libexec/kirin-mainline-capture.sh
+    install -Dm644 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.service" /etc/systemd/system/kirin-mainline-capture.service
+    systemctl daemon-reload
+    systemctl enable kirin-mainline-capture.service
+
+    echo "[harness] Ensuring FAT32 one-shot grubenv at ${GRUB_ENV} ..."
+    mkdir -p "$(dirname "$GRUB_ENV")"
+    if [[ ! -f "$GRUB_ENV" ]]; then
+        grub2-editenv "$GRUB_ENV" create
+    fi
+
+    echo "[harness] Installing custom.cfg onto ${GRUB_DEV} (/boot/grub/custom.cfg) for ${krel} ..."
+    local tmp_cfg mnt
+    tmp_cfg="$(mktemp /tmp/kirin-custom.cfg.XXXXXX)"
+    sed "s|@KREL@|${krel}|g" "${HARNESS_ROOT}/grub/custom.cfg" > "$tmp_cfg"
+    grub2-script-check "$tmp_cfg"
+
+    mnt="$(mktemp -d /mnt/kirin-grub.XXXXXX)"
+    trap 'rm -f "$tmp_cfg"; umount "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true' EXIT
+    mount "$GRUB_DEV" "$mnt"
+    install -m644 "$tmp_cfg" "${mnt}/boot/grub/custom.cfg"
+    sync
+    umount "$mnt"
+    rmdir "$mnt"
+    rm -f "$tmp_cfg"
+    trap - EXIT
+
+    if [[ "$arm_mode" == "1" ]]; then
+        grub2-editenv "$GRUB_ENV" set kirin_oneshot=kirin-mainline-test kirin_return=""
+        echo "[harness] ARMED ONE-SHOT BOOT -> kirin-mainline-test (${krel})"
+        grub2-editenv "$GRUB_ENV" list
+        echo "[harness] Next reboot will boot ${krel} ONCE, then auto-return to stock Fedora 45 (5.10)."
+    else
+        grub2-editenv "$GRUB_ENV" set kirin_oneshot="" kirin_return=""
+        echo "[harness] Installed ${krel} (UNARMED)."
+    fi
+}
+
+do_disarm() {
+    require_root
+    if [[ -f "$GRUB_ENV" ]]; then
+        grub2-editenv "$GRUB_ENV" set kirin_oneshot="" kirin_return=""
+        echo "[harness] Disarmed:"
+        grub2-editenv "$GRUB_ENV" list
+    else
+        echo "[harness] ${GRUB_ENV} does not exist (already unarmed)."
+    fi
+}
+
+do_status() {
+    echo "=== FAT32 One-Shot GRUB Env (${GRUB_ENV}) ==="
+    sudo grub2-editenv "$GRUB_ENV" list 2>/dev/null || echo "(not initialized)"
+    echo ""
+    echo "=== Installed Test Kernel Artifacts (/boot/kirin-mainline) ==="
+    ls -lh /boot/kirin-mainline/ 2>/dev/null || echo "(none)"
+}
+
+do_collect() {
+    do_status
+    echo ""
+    echo "=== Headless Capture Logs (/var/log/kirin-mainline) ==="
+    if [[ -d /var/log/kirin-mainline ]]; then
+        ls -lht /var/log/kirin-mainline/ | head -n 10
+        if [[ -f /var/log/kirin-mainline/latest.log ]]; then
+            echo "--- Summary of latest.log ---"
+            head -n 60 /var/log/kirin-mainline/latest.log
+        fi
+    else
+        echo "(no capture logs yet)"
+    fi
+    echo ""
+    echo "=== Pstore / Ramoops Archive (/var/lib/systemd/pstore) ==="
+    sudo ls -lht /var/lib/systemd/pstore/ 2>/dev/null || echo "(empty)"
+    if sudo test -f /var/lib/systemd/pstore/console-ramoops-0; then
+        echo "--- Tail of console-ramoops-0 ---"
+        sudo tail -n 80 /var/lib/systemd/pstore/console-ramoops-0
+    fi
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+    install) do_install "${1:-}" 0 ;;
+    arm)     do_install "${1:-}" 1 ;;
+    disarm)  do_disarm ;;
+    status)  do_status ;;
+    collect) do_collect ;;
+    -h|--help|"") usage ;;
+    *) echo "[harness] Unknown command: $cmd" >&2; usage; exit 2 ;;
+esac
