@@ -2,6 +2,12 @@
 set -uo pipefail
 
 # Runs ONLY on *-charlotte-w515x test kernels (enforced by systemd ConditionKernelVersion).
+# On permanent daily boots (no charlotte_soft_reboot= on cmdline), exit immediately
+# without arming any soft_reboot timer.
+if ! grep -q "charlotte_soft_reboot=" /proc/cmdline 2>/dev/null; then
+    exit 0
+fi
+
 # 1. Captures comprehensive hardware & dmesg diagnostics to /var/log/kirin-mainline/
 # 2. Waits 90 seconds so an operator can SSH in and `touch /run/kirin-keep`
 # 3. If /run/kirin-keep is absent, disarms wdt_v500 deadman and reboots cleanly back to 5.10.
