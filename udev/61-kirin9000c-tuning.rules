@@ -1,0 +1,11 @@
+# Kirin 9000C (W515x) mainline I/O & IRQ tuning rules
+#
+# 1. Override Fedora's 60-block-scheduler.rules (bfq) for non-rotational
+#    multi-queue flash disks (UFS sda..sdd), keeping bfq for rotational HDDs.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", \
+  KERNEL=="sd*[!0-9]", ATTR{queue/rotational}=="0", \
+  ATTR{queue/scheduler}="mq-deadline"
+
+# 2. Re-apply IRQ affinity immediately when Maleoon 910 GPU (/dev/hvgr0) binds.
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="hvgr0", \
+  RUN+="/usr/local/libexec/kirin-mainline-irq-affinity.sh"

@@ -86,11 +86,15 @@ do_install() {
         "/boot/kirin-mainline/initramfs-${krel}.img"
     ln -sf "initramfs-${krel}.img" /boot/kirin-mainline/initramfs-test.img
 
-    echo "[harness] Installing diagnostic capture service (activates only on *-charlotte-w515x) ..."
+    echo "[harness] Installing diagnostic capture & IRQ/UFS tuning (activates only on *-charlotte-w515x) ..."
     install -Dm755 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.sh" /usr/local/libexec/kirin-mainline-capture.sh
     install -Dm644 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.service" /etc/systemd/system/kirin-mainline-capture.service
+    install -Dm755 "${HARNESS_ROOT}/systemd/kirin-mainline-irq-affinity.sh" /usr/local/libexec/kirin-mainline-irq-affinity.sh
+    install -Dm644 "${HARNESS_ROOT}/systemd/kirin-mainline-irq-affinity.service" /etc/systemd/system/kirin-mainline-irq-affinity.service
+    install -Dm644 "${HARNESS_ROOT}/udev/61-kirin9000c-tuning.rules" /etc/udev/rules.d/61-kirin9000c-tuning.rules
+    udevadm control --reload-rules 2>/dev/null || true
     systemctl daemon-reload
-    systemctl enable kirin-mainline-capture.service
+    systemctl enable kirin-mainline-capture.service kirin-mainline-irq-affinity.service
 
     echo "[harness] Ensuring FAT32 one-shot grubenv at ${GRUB_ENV} ..."
     mkdir -p "$(dirname "$GRUB_ENV")"
