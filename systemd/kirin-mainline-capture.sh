@@ -124,8 +124,8 @@ PYEOF
 ln -sf "$(basename "$LOG")" "${LOG_DIR}/latest.log"
 sync
 
-# Safe post-sync FF-A IP regulator toggle test (g3d + asp)
-if [[ -r /sys/devices/platform/charlotte-ip-regulators/self_test ]]; then
+# Safe post-sync FF-A IP regulator toggle test (ONLY when GPU is not active!)
+if [[ "$GRAPHICAL_MODE" != "1" && ! -e /dev/hvgr0 && -r /sys/devices/platform/charlotte-ip-regulators/self_test ]]; then
     {
         echo "--- charlotte-ip-regulators self_test ---"
         cat /sys/devices/platform/charlotte-ip-regulators/self_test 2>&1 || true
