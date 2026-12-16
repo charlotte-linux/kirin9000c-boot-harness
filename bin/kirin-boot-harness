@@ -67,8 +67,17 @@ do_install() {
     ln -sf "vmlinuz-${krel}" /boot/kirin-mainline/vmlinuz-test
     ln -sf "dtb-${krel}"     /boot/kirin-mainline/dtb-test
 
+    local extra_bak=""
+    if [[ -d "/lib/modules/${krel}/extra" ]]; then
+        extra_bak="$(mktemp -d /tmp/kirin-extra.XXXXXX)"
+        cp -a "/lib/modules/${krel}/extra" "${extra_bak}/extra"
+    fi
     rm -rf "/lib/modules/${krel}"
     cp -a "$mod_src" "/lib/modules/${krel}"
+    if [[ -n "$extra_bak" ]]; then
+        cp -a "${extra_bak}/extra" "/lib/modules/${krel}/extra"
+        rm -rf "$extra_bak"
+    fi
     depmod -a "$krel"
 
     echo "[harness] Generating dracut initramfs for ${krel} ..."
