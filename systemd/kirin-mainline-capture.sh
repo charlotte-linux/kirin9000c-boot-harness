@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Runs ONLY on *-charlotte-w515x test kernels (enforced by systemd ConditionKernelVersion).
+# Runs ONLY on *-kirin9000c-lts test kernels (enforced by systemd ConditionKernelVersion).
 # On permanent daily boots (no charlotte_soft_reboot= on cmdline), exit immediately
 # without arming any soft_reboot timer.
 if ! grep -q "charlotte_soft_reboot=" /proc/cmdline 2>/dev/null; then

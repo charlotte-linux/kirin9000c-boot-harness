@@ -1,6 +1,6 @@
 [Unit]
 Description=Kirin 9000C Mainline IRQ Affinity Tuning
-ConditionKernelVersion=*-charlotte-w515x*
+ConditionKernelVersion=*-kirin9000c-lts*
 After=systemd-modules-load.service systemd-udev-settle.service
 Before=display-manager.service
 

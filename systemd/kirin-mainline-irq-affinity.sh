@@ -4,7 +4,7 @@
 set -euo pipefail
 
 case "$(uname -r)" in
-    *-charlotte-w515x*) ;;
+    *-kirin9000c-lts*|*-charlotte-w515x*) ;;
     *) exit 0 ;;
 esac
 

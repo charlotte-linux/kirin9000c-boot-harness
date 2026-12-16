@@ -86,7 +86,7 @@ do_install() {
         "/boot/kirin-mainline/initramfs-${krel}.img"
     ln -sf "initramfs-${krel}.img" /boot/kirin-mainline/initramfs-test.img
 
-    echo "[harness] Installing diagnostic capture & IRQ/UFS tuning (activates only on *-charlotte-w515x) ..."
+    echo "[harness] Installing diagnostic capture & IRQ/UFS tuning (activates only on *-kirin9000c-lts) ..."
     install -Dm755 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.sh" /usr/local/libexec/kirin-mainline-capture.sh
     install -Dm644 "${HARNESS_ROOT}/systemd/kirin-mainline-capture.service" /etc/systemd/system/kirin-mainline-capture.service
     install -Dm755 "${HARNESS_ROOT}/systemd/kirin-mainline-irq-affinity.sh" /usr/local/libexec/kirin-mainline-irq-affinity.sh
