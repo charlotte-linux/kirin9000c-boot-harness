@@ -24,7 +24,7 @@ Commands:
   collect                    Summarize /var/log/kirin-mainline/ and pstore/ramoops
 
 Example:
-  sudo $(basename "$0") arm /home/HUAWEI/文档/kernel/linux-kirin9000c-lts/out/6.18
+  sudo $(basename "$0") arm ../linux-kirin9000c-lts/out/6.18
 EOF
 }
 
@@ -103,9 +103,32 @@ do_install() {
     fi
 
     echo "[harness] Installing custom.cfg onto ${GRUB_DEV} (/boot/grub/custom.cfg) for ${krel} ..."
-    local tmp_cfg mnt
+    local efi_uuid root_uuid root_fstype rootflags return_entry menu_title tmp_cfg mnt
+    efi_uuid="${KIRIN_EFI_UUID:-$(findmnt -no UUID /boot/efi 2>/dev/null || true)}"
+    root_uuid="${KIRIN_ROOT_UUID:-$(findmnt -no UUID / 2>/dev/null || true)}"
+    root_fstype="${KIRIN_ROOT_FSTYPE:-$(findmnt -no FSTYPE / 2>/dev/null || echo btrfs)}"
+    if [[ -z "$efi_uuid" || -z "$root_uuid" ]]; then
+        echo "[harness] ERROR: Failed to detect EFI_UUID (${efi_uuid}) or ROOT_UUID (${root_uuid}); set KIRIN_EFI_UUID / KIRIN_ROOT_UUID." >&2
+        exit 1
+    fi
+    if [[ -n "${KIRIN_ROOTFLAGS:-}" ]]; then
+        rootflags="rootflags=${KIRIN_ROOTFLAGS}"
+    elif [[ "$root_fstype" == "btrfs" ]]; then
+        rootflags="rootflags=compress=zstd:1,discard=async,noacl"
+    else
+        rootflags=""
+    fi
+    return_entry="${KIRIN_RETURN_ENTRY:-fedora-45-${root_uuid}}"
+    menu_title="${KIRIN_MENU_TITLE:-Fedora 45}"
+
     tmp_cfg="$(mktemp /tmp/kirin-custom.cfg.XXXXXX)"
-    sed "s|@KREL@|${krel}|g" "${HARNESS_ROOT}/grub/custom.cfg" > "$tmp_cfg"
+    sed -e "s|@KREL@|${krel}|g" \
+        -e "s|@EFI_UUID@|${efi_uuid}|g" \
+        -e "s|@ROOT_UUID@|${root_uuid}|g" \
+        -e "s|@ROOTFLAGS@|${rootflags}|g" \
+        -e "s|@RETURN_ENTRY@|${return_entry}|g" \
+        -e "s|@MENU_TITLE@|${menu_title}|g" \
+        "${HARNESS_ROOT}/grub/custom.cfg" > "$tmp_cfg"
     grub2-script-check "$tmp_cfg"
 
     mnt="$(mktemp -d /mnt/kirin-grub.XXXXXX)"
