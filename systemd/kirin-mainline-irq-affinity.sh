@@ -58,4 +58,19 @@ while read -r irq; do
     set_irq_cpu "$irq" 7
 done < <(awk '/fab4b000\.audio/ {sub(/:$/, "", $1); print $1}' /proc/interrupts)
 
+# 5. Enable s2idle wakeup along USB HID (keyboard/mouse) device + parent hub chain
+for iface in /sys/bus/usb/devices/*:*/bInterfaceClass; do
+    [[ -r "$iface" ]] || continue
+    [[ "$(cat "$iface" 2>/dev/null)" == "03" ]] || continue
+    dev_dir="$(dirname "$(dirname "$(readlink -f "$iface")")")"
+    cur="$dev_dir"
+    while [[ "$cur" == /sys/devices/* ]]; do
+        if [[ -w "${cur}/power/wakeup" ]]; then
+            echo enabled > "${cur}/power/wakeup" 2>/dev/null || true
+        fi
+        [[ "$(basename "$cur")" == efc00000.dwc3 ]] && break
+        cur="$(dirname "$cur")"
+    done
+done
+
 exit 0
