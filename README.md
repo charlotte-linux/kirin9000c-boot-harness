@@ -14,7 +14,8 @@
    - 无论测试内核正常启动、触发 `panic=2` 或 `charlotte_soft_reboot` 超时，再下一次重启都会自动切回原系统，方便通过 `systemd-pstore` 查看 `console-ramoops-0`。
 3. **仅在主线内核生效的运行时服务**：
    - `kirin-mainline-capture.service`：仅在测试启动（命令行含 `charlotte_soft_reboot=`）时记录 `dmesg`、PCI/UFS/DRM/I2C/温控状态到 `/var/log/kirin-mainline/`；日常启动直接跳过。
-   - `kirin-mainline-irq-affinity.service` 与 `61-kirin9000c-tuning.rules`：将 UFS、DPU、GPU、USB、SATA 中断从 CPU0 分散到中大核（CPU4–11），并为非旋转盘（UFS）设置 `mq-deadline`（机械硬盘保留 `bfq`）。
+   - `kirin-mainline-irq-affinity.service` 与 `61-kirin9000c-tuning.rules`：将 UFS、DPU、GPU、USB、SATA 中断从 CPU0 分散到中大核（CPU4–11），为非旋转盘（UFS）设置 `mq-deadline`（机械硬盘保留 `bfq`），并为 USB HID 键鼠及其上游 Hub 链开启 `s2idle` 唤醒。
+4. **S4 休眠支持**：`install` 会为 initramfs 自动加入 `dracut` `resume` 模块并探测 swap 分区 UUID 写入日常菜单的 `resume=UUID=...`；单次测试菜单保留 `noresume` 作为紧急逃生通道。
 
 ## 使用方式
 
@@ -42,6 +43,7 @@ make collect
 | `KIRIN_GRUB_DEV` | `/dev/sdd3` | 存放 `/boot/grub/custom.cfg` 的分区设备 |
 | `KIRIN_EFI_UUID` | 自动探测 | FAT32 ESP 分区 UUID |
 | `KIRIN_ROOT_UUID` | 自动探测 | 目标根分区 UUID |
+| `KIRIN_RESUME_UUID` | 自动探测 | S4 休眠使用的 swap 分区 UUID（若存在则写入 `resume=UUID=...`） |
 | `KIRIN_ROOTFLAGS` | Btrfs 自动设置 | 根分区挂载参数 |
 | `KIRIN_RETURN_ENTRY` | `fedora-45-<ROOT_UUID>` | 单次测试结束后自动返回的目标 GRUB menuentry ID |
 | `KIRIN_MENU_TITLE` | `Fedora 45` | GRUB 菜单显示名称前缀 |

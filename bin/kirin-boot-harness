@@ -82,6 +82,7 @@ do_install() {
 
     echo "[harness] Generating dracut initramfs for ${krel} ..."
     dracut --force --kver "$krel" \
+        --add resume \
         --no-hostonly-cmdline \
         "/boot/kirin-mainline/initramfs-${krel}.img"
     ln -sf "initramfs-${krel}.img" /boot/kirin-mainline/initramfs-test.img
@@ -103,7 +104,7 @@ do_install() {
     fi
 
     echo "[harness] Installing custom.cfg onto ${GRUB_DEV} (/boot/grub/custom.cfg) for ${krel} ..."
-    local efi_uuid root_uuid root_fstype rootflags return_entry menu_title tmp_cfg mnt
+    local efi_uuid root_uuid root_fstype rootflags resume_uuid resume_arg return_entry menu_title tmp_cfg mnt
     efi_uuid="${KIRIN_EFI_UUID:-$(findmnt -no UUID /boot/efi 2>/dev/null || true)}"
     root_uuid="${KIRIN_ROOT_UUID:-$(findmnt -no UUID / 2>/dev/null || true)}"
     root_fstype="${KIRIN_ROOT_FSTYPE:-$(findmnt -no FSTYPE / 2>/dev/null || echo btrfs)}"
@@ -118,6 +119,19 @@ do_install() {
     else
         rootflags=""
     fi
+    resume_uuid="${KIRIN_RESUME_UUID:-}"
+    if [[ -z "$resume_uuid" ]]; then
+        local swap_dev
+        swap_dev="$(swapon --noheadings --raw --show=NAME,TYPE 2>/dev/null | awk '$2=="partition"{print $1; exit}' || true)"
+        if [[ -n "$swap_dev" ]]; then
+            resume_uuid="$(blkid -s UUID -o value "$swap_dev" 2>/dev/null || true)"
+        fi
+    fi
+    if [[ -n "$resume_uuid" ]]; then
+        resume_arg="resume=UUID=${resume_uuid}"
+    else
+        resume_arg=""
+    fi
     return_entry="${KIRIN_RETURN_ENTRY:-fedora-45-${root_uuid}}"
     menu_title="${KIRIN_MENU_TITLE:-Fedora 45}"
 
@@ -126,6 +140,7 @@ do_install() {
         -e "s|@EFI_UUID@|${efi_uuid}|g" \
         -e "s|@ROOT_UUID@|${root_uuid}|g" \
         -e "s|@ROOTFLAGS@|${rootflags}|g" \
+        -e "s|@RESUME_ARG@|${resume_arg}|g" \
         -e "s|@RETURN_ENTRY@|${return_entry}|g" \
         -e "s|@MENU_TITLE@|${menu_title}|g" \
         "${HARNESS_ROOT}/grub/custom.cfg" > "$tmp_cfg"
